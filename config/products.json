@@ -1,0 +1,29 @@
+{
+  "products": [
+    {
+      "item_id": "40603676194",
+      "name": "VERIFIED",
+      "slug": "VERIFIED-TPC-SIGNATURE-SCENT-BY-FERALDE-PERFUME"
+    },
+    {
+      "item_id": "26779542094",
+      "name": "NARCISSUS",
+      "slug": "NARCISSUS-TPC-CASUAL-SCENT-BY-FERALDE-PERFUME"
+    },
+    {
+      "item_id": "27135785705",
+      "name": "ICONIC",
+      "slug": "ICONIC-FERALDE-PERFUME-(LE-MALE)-EXTRAIT-DE-PARFUM"
+    },
+    {
+      "item_id": "29887755598",
+      "name": "TPC BUNDLE",
+      "slug": "3-in-1-TPC-COLLABORATION-BUNDLE-WITH-FERALDE-PERFUME-EXCLUSIVE"
+    },
+    {
+      "item_id": "24978976700",
+      "name": "VALOR",
+      "slug": "VALOR-FERALDE-PERFUME-(SOUND-OF-THE-BRAVE)-EAU-DE-PARFUM"
+    }
+  ]
+}
