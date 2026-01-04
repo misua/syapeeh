@@ -45,6 +45,23 @@ class ShopeeAPIConfig(BaseSettings):
     api_timeout_seconds: int = Field(default=30, ge=5, le=120)
 
 
+class StealthConfig(BaseSettings):
+    """Stealth randomization configuration for avoiding bot detection."""
+    
+    model_config = SettingsConfigDict(env_prefix="STEALTH_", env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    
+    enabled: bool = Field(default=True)
+    base_interval_minutes: int = Field(default=20, ge=5, le=60)
+    interval_jitter_percent: int = Field(default=40, ge=0, le=100)
+    inter_product_delay_min: float = Field(default=2.0, ge=0.5)
+    inter_product_delay_max: float = Field(default=8.0, le=30.0)
+    page_load_wait_min: float = Field(default=6.0, ge=3.0)
+    page_load_wait_max: float = Field(default=12.0, le=30.0)
+    shuffle_product_order: bool = Field(default=True)
+    random_browse_enabled: bool = Field(default=False)
+    random_browse_probability: float = Field(default=0.15, ge=0.0, le=1.0)
+
+
 class ProductConfig:
     """Product configuration model."""
     
@@ -68,6 +85,7 @@ class AppConfig:
         self.monitoring = MonitoringConfig()
         self.smtp = SMTPConfig()
         self.api = ShopeeAPIConfig()
+        self.stealth = StealthConfig()
         
     @classmethod
     def load(cls) -> "AppConfig":

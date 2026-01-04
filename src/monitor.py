@@ -1,13 +1,16 @@
 """Monitor service for orchestrating product availability checks."""
 import logging
 import json
+import random
+import time
 from pathlib import Path
-from typing import List
+from typing import List, Optional, Dict
 
-from .config import ProductConfig
-from .shopee_client import ShopeeClient, ProductNotFoundError, ShopeeAPIError
+from .config import ProductConfig, StealthConfig
+from .shopee_browser import ShopeeBrowserClient, ProductNotFoundError, ShopeeAPIError
 from .state_store import StateStore
 from .notification import EmailNotificationService
+from .stealth import get_random_delay
 
 
 logger = logging.getLogger(__name__)
@@ -18,16 +21,18 @@ class MonitorService:
     
     def __init__(
         self,
-        shopee_client: ShopeeClient,
+        shopee_client: ShopeeBrowserClient,
         state_store: StateStore,
         notification_service: EmailNotificationService,
         shop_id: str,
-        products_config_path: str
+        products_config_path: str,
+        stealth_config: Optional[StealthConfig] = None
     ):
         self.shopee_client = shopee_client
         self.state_store = state_store
         self.notification_service = notification_service
         self.shop_id = shop_id
+        self.stealth_config = stealth_config
         self.products = self._load_products(products_config_path)
         self.consecutive_failures = 0
         self.alert_sent = False
@@ -75,16 +80,40 @@ class MonitorService:
         """Check availability for all configured products."""
         logger.info(f"Starting monitoring cycle for {len(self.products)} products")
         
+        # Shuffle products if stealth enabled
+        products_to_check = list(self.products)
+        if self.stealth_config and self.stealth_config.enabled and self.stealth_config.shuffle_product_order:
+            random.shuffle(products_to_check)
+            logger.debug("Product check order shuffled for stealth")
+        
         checked = 0
         errors = 0
         notifications_sent = 0
         login_errors = 0
         
-        for product in self.products:
+        for i, product in enumerate(products_to_check):
             try:
-                if self._check_product(product):
+                # Calculate randomized page wait if stealth enabled
+                page_wait = None
+                if self.stealth_config and self.stealth_config.enabled:
+                    page_wait = get_random_delay(
+                        self.stealth_config.page_load_wait_min,
+                        self.stealth_config.page_load_wait_max
+                    )
+                
+                if self._check_product(product, page_wait_seconds=page_wait):
                     notifications_sent += 1
                 checked += 1
+                
+                # Add inter-product delay (except after last product)
+                if i < len(products_to_check) - 1 and self.stealth_config and self.stealth_config.enabled:
+                    delay = get_random_delay(
+                        self.stealth_config.inter_product_delay_min,
+                        self.stealth_config.inter_product_delay_max
+                    )
+                    logger.debug(f"Waiting {delay}s before next product")
+                    time.sleep(delay)
+                    
             except Exception as e:
                 error_msg = str(e).lower()
                 
@@ -121,13 +150,25 @@ class MonitorService:
             self.consecutive_failures = 0
             self.alert_sent = False
         
+        # Close browser after each cycle to prevent profile lock issues
+        try:
+            self.shopee_client.close()
+            logger.debug("Browser closed successfully after monitoring cycle")
+        except Exception as e:
+            logger.warning(f"Failed to close browser: {e}")
+        
         logger.info(
             f"Monitoring cycle complete: {checked} checked, "
             f"{notifications_sent} notifications sent, {errors} errors"
-        )    
-    def _check_product(self, product: ProductConfig) -> bool:
+        )
+    
+    def _check_product(self, product: ProductConfig, page_wait_seconds: Optional[float] = None) -> bool:
         """
         Check a single product and send notification if needed.
+        
+        Args:
+            product: Product configuration to check
+            page_wait_seconds: Optional randomized page load wait time
         
         Returns:
             True if notification was sent, False otherwise
@@ -137,7 +178,8 @@ class MonitorService:
             logger.debug(f"Checking product: {product.name}")
             product_data = self.shopee_client.get_product_details(
                 self.shop_id,
-                product.item_id
+                product.item_id,
+                page_load_wait_seconds=page_wait_seconds
             )
             
             # Determine current status

@@ -62,6 +62,13 @@ def main():
     logger.info(f"Check interval: {config.monitoring.check_interval_minutes} minutes")
     logger.info(f"Products config: {config.monitoring.products_config_path}")
     logger.info(f"State file: {config.monitoring.state_file_path}")
+    
+    # Log stealth configuration
+    if config.stealth.enabled:
+        logger.info(f"Stealth mode: ENABLED (base: {config.stealth.base_interval_minutes}min, jitter: ±{config.stealth.interval_jitter_percent}%)")
+    else:
+        logger.info("Stealth mode: DISABLED (fixed intervals)")
+    
     logger.info("=" * 60)
     
     # Validate configuration
@@ -91,12 +98,14 @@ def main():
             state_store=state_store,
             notification_service=notification_service,
             shop_id=config.monitoring.shop_id,
-            products_config_path=config.monitoring.products_config_path
+            products_config_path=config.monitoring.products_config_path,
+            stealth_config=config.stealth
         )
         
         scheduler_service = SchedulerService(
             check_interval_minutes=config.monitoring.check_interval_minutes,
-            check_callback=monitor_service.check_all_products
+            check_callback=monitor_service.check_all_products,
+            stealth_config=config.stealth
         )
         
         logger.info("✅ All services initialized successfully")

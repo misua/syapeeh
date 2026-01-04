@@ -4,12 +4,13 @@ Automated monitoring bot for tracking product availability on Shopee Philippines
 
 ## Features
 
-- 🔄 Periodic checks every 30 minutes (configurable)
-- 📧 Email notifications via Gmail SMTP
+- 🔄 Periodic checks with intelligent randomization
+- 🤖 **Anti-bot detection** with multi-layered stealth randomization
+- 📧 Email notifications via Gmail SMTP  
 - 🏪 Monitors products from feralde.ph shop
 - 💾 Persistent state tracking to avoid duplicate notifications
 - 🐳 Docker support for easy deployment
-- ⚡ Lightweight and efficient (uses direct API calls)
+- ⚡ Lightweight and efficient browser automation
 
 ## Monitored Products
 
@@ -100,6 +101,61 @@ PRODUCTS_CONFIG_PATH=./config/products.json
 
 # Logging
 LOG_LEVEL=INFO
+
+# Stealth Randomization (recommended for avoiding bot detection)
+STEALTH_ENABLED=true
+STEALTH_BASE_INTERVAL_MINUTES=20   # Base interval (randomized)
+STEALTH_INTERVAL_JITTER_PERCENT=40 # ±40% variance
+```
+
+### Stealth Randomization
+
+The bot includes multi-layered randomization to avoid detection:
+
+**Configuration Tiers:**
+
+**Conservative (default):**
+```env
+STEALTH_ENABLED=true
+STEALTH_BASE_INTERVAL_MINUTES=20
+STEALTH_INTERVAL_JITTER_PERCENT=40
+# Results in 12-28 minute check intervals
+```
+
+**Moderate (faster response):**
+```env
+STEALTH_ENABLED=true
+STEALTH_BASE_INTERVAL_MINUTES=15
+STEALTH_INTERVAL_JITTER_PERCENT=40
+# Results in 9-21 minute check intervals
+```
+
+**Aggressive (fastest, higher risk):**
+```env
+STEALTH_ENABLED=true
+STEALTH_BASE_INTERVAL_MINUTES=10
+STEALTH_INTERVAL_JITTER_PERCENT=40
+# Results in 6-14 minute check intervals
+```
+
+**Disable stealth (not recommended):**
+```env
+STEALTH_ENABLED=false
+CHECK_INTERVAL_MINUTES=30  # Fixed interval
+```
+
+**Advanced Stealth Options:**
+```env
+# Inter-product delays (seconds)
+STEALTH_INTER_PRODUCT_DELAY_MIN=2.0
+STEALTH_INTER_PRODUCT_DELAY_MAX=8.0
+
+# Page load wait times (seconds)
+STEALTH_PAGE_LOAD_WAIT_MIN=6.0
+STEALTH_PAGE_LOAD_WAIT_MAX=12.0
+
+# Randomize product check order
+STEALTH_SHUFFLE_PRODUCT_ORDER=true
 ```
 
 ### Gmail App-Specific Password

@@ -1,6 +1,7 @@
 """Browser-based Shopee client using Camoufox to evade detection."""
 import logging
 import re
+import threading
 from typing import Optional, List
 from dataclasses import dataclass
 from playwright.sync_api import sync_playwright, BrowserContext
@@ -58,13 +59,11 @@ class ShopeeBrowserClient:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout * 1000  # Convert to milliseconds
         self.user_data_dir = user_data_dir
-        self.playwright = None
-        self.context = None
-        self.page = None
+        self._local = threading.local()
         
     def _ensure_browser(self):
-        """Ensure browser is initialized."""
-        if self.playwright is None:
+        """Ensure browser is initialized (thread-local)."""
+        if not hasattr(self._local, 'playwright') or self._local.playwright is None:
             logger.info("Starting Camoufox browser with persistent session...")
             logger.info("Browser will stay open to avoid security alerts from Shopee")
             
@@ -76,22 +75,23 @@ class ShopeeBrowserClient:
             )
             
             # Start Playwright and launch persistent context
-            self.playwright = sync_playwright().start()
-            self.context = self.playwright.firefox.launch_persistent_context(
+            self._local.playwright = sync_playwright().start()
+            self._local.context = self._local.playwright.firefox.launch_persistent_context(
                 user_data_dir=self.user_data_dir,
                 **options
             )
-            self.page = self.context.pages[0] if self.context.pages else self.context.new_page()
-            self.page.set_default_timeout(self.timeout)
+            self._local.page = self._local.context.pages[0] if self._local.context.pages else self._local.context.new_page()
+            self._local.page.set_default_timeout(self.timeout)
             logger.info("Browser initialized - will remain open until bot stops")
     
-    def get_product_details(self, shop_id: str, item_id: str) -> ProductData:
+    def get_product_details(self, shop_id: str, item_id: str, page_load_wait_seconds: float = None) -> ProductData:
         """
         Fetch product details using browser automation.
         
         Args:
             shop_id: Shopee shop ID
             item_id: Product item ID
+            page_load_wait_seconds: Optional custom wait time for page load (seconds)
             
         Returns:
             ProductData with stock information
@@ -102,6 +102,10 @@ class ShopeeBrowserClient:
         """
         self._ensure_browser()
         
+        # Use provided wait time or default
+        if page_load_wait_seconds is None:
+            page_load_wait_seconds = 8.0
+        
         # Build product URL - Shopee format: /product-name-i.shopid.itemid
         product_url = f"{self.base_url}/product-i.{shop_id}.{item_id}"
         
@@ -109,7 +113,7 @@ class ShopeeBrowserClient:
             logger.debug(f"Navigating to {product_url}")
             
             # Navigate to product page
-            response = self.page.goto(product_url, wait_until="networkidle")
+            response = self._local.page.goto(product_url, wait_until="domcontentloaded")
             
             if response.status == 404:
                 raise ProductNotFoundError(f"Product not found: {item_id}")
@@ -117,17 +121,40 @@ class ShopeeBrowserClient:
             if response.status >= 400:
                 raise ShopeeAPIError(f"HTTP {response.status}")
             
-            # Wait for product content to load
-            self.page.wait_for_selector('[data-testid="pdp-product-title"]', timeout=10000)
+            # Wait for JavaScript to render the page (Shopee is client-side heavy)
+            wait_ms = int(page_load_wait_seconds * 1000)
+            logger.debug(f"Waiting {page_load_wait_seconds}s for page rendering")
+            self._local.page.wait_for_timeout(wait_ms)
+            
+            # Try multiple selectors - Shopee might have changed their structure
+            product_title_selector = None
+            for selector in [
+                '[data-testid="pdp-product-title"]',
+                'h1.product-name',
+                '.page-product__header h1',
+                'h1[class*="title"]',
+                'h1'
+            ]:
+                try:
+                    self._local.page.wait_for_selector(selector, timeout=2000)
+                    product_title_selector = selector
+                    logger.info(f"Found product title using selector: {selector}")
+                    break
+                except:
+                    continue
+            
+            if not product_title_selector:
+                logger.error("Could not find product title with any known selector")
+                raise ShopeeAPIError("Product page structure unrecognized")
             
             # Get page content
-            html = self.page.content()
+            html = self._local.page.content()
             
             # Parse with BeautifulSoup
             soup = BeautifulSoup(html, 'lxml')
             
-            # Extract product name
-            name_elem = soup.find(attrs={'data-testid': 'pdp-product-title'})
+            # Extract product name using the found selector
+            name_elem = soup.select_one(product_title_selector)
             product_name = name_elem.get_text(strip=True) if name_elem else "Unknown"
             
             # Check if sold out (look for "Sold Out" button or out of stock message)
@@ -181,10 +208,10 @@ class ShopeeBrowserClient:
     
     def cleanup_after_cycle(self):
         """Clean up browser memory after checking all products."""
-        if self.page:
+        if hasattr(self._local, 'page') and self._local.page:
             try:
                 # Navigate to blank page to release memory
-                self.page.goto("about:blank", wait_until="domcontentloaded")
+                self._local.page.goto("about:blank", wait_until="domcontentloaded")
                 logger.debug("Browser cleanup: navigated to blank page")
             except Exception as e:
                 logger.warning(f"Browser cleanup error: {e}")
@@ -192,7 +219,7 @@ class ShopeeBrowserClient:
     def restart(self):
         """Restart browser to clear all accumulated memory."""
         logger.info("Restarting browser for memory cleanup...")
-        old_playwright = self.playwright
+        had_playwright = hasattr(self._local, 'playwright') and self._local.playwright is not None
         try:
             self.close()
             self._ensure_browser()
@@ -200,22 +227,26 @@ class ShopeeBrowserClient:
         except Exception as e:
             logger.error(f"Browser restart failed: {e}")
             # Try to restore if restart failed
-            if old_playwright is None and self.playwright is None:
+            if had_playwright and (not hasattr(self._local, 'playwright') or self._local.playwright is None):
                 self._ensure_browser()
     
     def close(self):
-        """Close browser."""
-        if self.context:
-            logger.info("Closing browser...")
+        """Close browser and release profile lock."""
+        if hasattr(self._local, 'context') and self._local.context:
+            logger.info("Closing browser and releasing profile lock...")
             try:
-                self.context.close()
-                self.playwright.stop()
+                # Close context first (this also closes the browser for persistent contexts)
+                self._local.context.close()
+                # Stop playwright
+                if hasattr(self._local, 'playwright') and self._local.playwright:
+                    self._local.playwright.stop()
             except Exception as e:
                 logger.error(f"Error closing browser: {e}")
             finally:
-                self.context = None
-                self.playwright = None
-                self.page = None
+                # Always clear references to allow re-initialization
+                self._local.page = None
+                self._local.context = None
+                self._local.playwright = None
     
     def __enter__(self):
         return self
